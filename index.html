@@ -98,7 +98,7 @@ input[type=file] { display: none; }
 <input type="file" id="lib" accept="image/*,video/*" multiple>
 <script>
 "use strict";
-const APP_VERSION = "2.1";
+const APP_VERSION = "2.2";
 const API = "https://script.google.com/macros/s/AKfycbwdahF6EsK6Xdo8Wy888LWhHfXSJZK7zliP-njXFUaqZr4txa3Q9MSPYqgxzC-8tLUMBg/exec";
 const OTHER = "Other (write it in the box below)";
 const EQ_REPAIR = ["Acrylic spa","Concrete spa","Pool equipment","Sauna or steam room","Water feature","Borehole or water treatment","Heat pump"];
@@ -107,7 +107,9 @@ const REPAIR_TAB = {"Acrylic spa":"9a Spa repair","Concrete spa":"9a Spa repair"
 const NEW_TAB = {"Acrylic spa":"2 Spa","Concrete spa":"2 Spa","Sauna":"3 Sauna","Steam room":"4 Steam","Water feature":"5 Water feature","Domestic pool":"6 Pool","Water reticulation":"7 Reticulation","Borehole or water treatment":"8 Borehole","Deck":"10 Deck","Heat pump":"13 Heat pump","Commercial pool":"11 Commercial pool","Natural pool (pilot only)":"12 Natural pool"};
 const ROUTINE = "Routine visit or inspection";
 const MAINT = "Pool or spa maintenance";
-const KINDS = ["Repair quote","New installation quote","Both", ROUTINE, MAINT];
+const SUPPLY = "Supply only";   // EC-001: equipment kit only, no installation; picks from the new-equipment list
+const KINDS = ["Repair quote","New installation quote","Both", ROUTINE, MAINT, SUPPLY];
+function newOnly() { return startKind() === "New installation quote" || startKind() === SUPPLY; }
 const ROUTINE_TABS = ["16 Plant setup","17 Plant inspection"];
 const MAINT_TABS = ["18 Pool or spa profile","19 Maintenance visit"];
 function today() { const d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }
@@ -162,7 +164,7 @@ const NR = "Not relevant to this job";
 function isNR(code) { const v = val(code); return v === NR || (Array.isArray(v) && v.length === 1 && v[0] === NR); }
 function has(code) { const v = val(code); return Array.isArray(v) ? v.length > 0 : (v !== undefined && v !== null && String(v).trim() !== ""); }
 function flat(code) {
-  if (code === "START-02" && startKind() === "New installation quote") return "";
+  if (code === "START-02" && newOnly()) return "";
   if (code === "START-03" && startKind() === "Repair quote") return "";
   const v = val(code); return (Array.isArray(v) ? v.join(" ") : (v || "")).toLowerCase(); }
 let saveTimer;
@@ -183,13 +185,15 @@ function jobTabs() {
   if (startKind() === ROUTINE) return ROUTINE_TABS.filter(k => Q.tabs[k]);
   if (startKind() === MAINT) return MAINT_TABS.filter(k => Q.tabs[k]);
   const t = ["1 Site"]; const add = k => { if (k && !t.includes(k)) t.push(k); };
-  if (startKind() !== "New installation quote") startList("START-02").forEach(e => add(REPAIR_TAB[e]));
+  if (!newOnly()) startList("START-02").forEach(e => add(REPAIR_TAB[e]));
   if (startKind() !== "Repair quote") startList("START-03").forEach(e => add(NEW_TAB[e]));
   t.push("14 Measurements", "15 Time estimate");
   return t.filter(k => Q.tabs[k]);
 }
 function visible(it) {
-  if (!it.code) return false; if (!it.cond) return true;
+  if (!it.code) return false;
+  if (startKind() === SUPPLY && (/^MEA-0[0-5]$/.test(it.code) || it.cond === "MEA-00~yes")) return false;   // EC-005: no site measurements block on supply-only jobs
+  if (!it.cond) return true;
   return it.cond.split(";").some(cl => { const [c, kws] = cl.split("~"); const a = flat(c); return kws.split("/").some(k => a.includes(k.toLowerCase())); });
 }
 function qList(tab) { return Q.tabs[tab].items.filter(visible); }
@@ -534,7 +538,7 @@ function vHub() {
   const gp = photos.filter(p => p.code === "GEN").length;
   app.innerHTML = hdr("Your jobs", "jobsback", true) +
     `<div class="kv"><div><span>Client</span><b>${esc(J.client)}</b></div><div><span>Address</span><b>${esc(J.address)}</b></div><div><span>Visit</span><b>${esc(startKind())}</b></div>
-       ${startList("START-02").length && startKind() !== "New installation quote" ? `<div><span>Repairs</span><b>${esc(startList("START-02").join(", "))}</b></div>` : ""}
+       ${startList("START-02").length && !newOnly() ? `<div><span>Repairs</span><b>${esc(startList("START-02").join(", "))}</b></div>` : ""}
        ${startList("START-03").length && startKind() !== "Repair quote" ? `<div><span>New</span><b>${esc(startList("START-03").join(", "))}</b></div>` : ""}
        <div><span>Answered</span><b>${dn} of ${all}</b></div></div>
      <div class="bar"><i style="width:${all ? Math.round(dn * 100 / all) : 0}%"></i></div>
@@ -599,7 +603,7 @@ document.addEventListener("click", async e => {
   if (d.nr) { const it = qList(S.tab).find(i => i.code === S.cur); if (!it) return; if (isNR(it.code)) { setAns(it.code, ""); render(); } else { setAns(it.code, NR); render(); setTimeout(() => advance(1), 260); } return; }
   if (d.open) { await openJob(d.open); return; }
   if (d.client) { S.client = d.client; render(); await pull(); render(); return; }
-  if (d.kind) { setAns("START-01", d.kind, { tab: "START", q: "Repair, new installation or both" }); if (d.kind === MAINT) { await loadClients(); nav("hub"); return; } if (d.kind === ROUTINE) { nav("hub"); return; } S.pickStage = d.kind === "New installation quote" ? "new" : "repair"; nav("pick"); return; }
+  if (d.kind) { setAns("START-01", d.kind, { tab: "START", q: "Repair, new installation or both" }); if (d.kind === MAINT) { await loadClients(); nav("hub"); return; } if (d.kind === ROUTINE) { nav("hub"); return; } S.pickStage = (d.kind === "New installation quote" || d.kind === SUPPLY) ? "new" : "repair"; nav("pick"); return; }
   if (d.eq) {
     const code = S.pickStage === "repair" ? "START-02" : "START-03"; const arr = startList(code).slice(); const i = arr.indexOf(d.eq);
     if (i >= 0) arr.splice(i, 1); else arr.push(d.eq);
